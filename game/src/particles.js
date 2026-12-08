@@ -1,94 +1,125 @@
-// Little bits of life: grass sparks off tackles, the ball's motion trail,
-// confetti when a goal goes in, and the camera's celebratory shake.
+// Dynamic pitch VFX: expanding kick/save shockwave rings, flying turf blades,
+// high-velocity spark bursts, stadium confetti rain, and damped camera punch.
 
-import { BALL } from './config.js';
+import { TEAMS } from './config.js';
 
 export class Particles {
   constructor() {
     this.list = [];
+    this.rings = [];
     this.confetti = [];
     this.shake = 0;
-    this.shakeDecay = 3.4;
+    this.shakeDecay = 4.2;
+    this.trailTimer = 0;
   }
 
-  /** Kick up a spray of turf. */
+  /** Spray lush turf blades and chalk/dew flecks off boots and slide tackles. */
   grass(x, y, count = 6) {
     for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 45 + Math.random() * 135;
       this.list.push({
-        x, y, z: 2,
-        vx: (Math.random() - 0.5) * 160,
-        vy: (Math.random() - 0.5) * 160,
-        vz: 60 + Math.random() * 120,
-        life: 0.5 + Math.random() * 0.3, age: 0,
-        color: Math.random() < 0.5 ? '#1d5c2a' : '#2c7a3f',
-        size: 2 + Math.random() * 2,
+        x, y, z: 2 + Math.random() * 4,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        vz: 70 + Math.random() * 130,
+        life: 0.38 + Math.random() * 0.28,
+        age: 0,
+        color: i % 4 === 0 ? '#a9f5bc' : (Math.random() < 0.5 ? '#288a42' : '#1d6630'),
+        size: 2.2 + Math.random() * 2.2,
+        rot: Math.random() * Math.PI,
       });
     }
   }
 
-  /** Mark a big kick so the trail follows the ball. */
-  trailBurst(ball) {
-    this.trailTimer = 0.9;
+  /** Crisp expanding ground/air ring on passes, power shots, saves and post clangs. */
+  shockwave(x, y, color = '#ffffff') {
+    this.rings.push({
+      x, y,
+      r0: 7,
+      r1: 38,
+      color,
+      age: 0,
+      life: 0.32,
+    });
   }
 
-  /** Confetti rain over the scoring end. */
+  trailBurst() {
+    this.trailTimer = 0.95;
+  }
+
+  /** Multi-colored club confetti & streamers pouring over the scoring end. */
   goalConfetti(team, fieldLength, fieldWidth) {
-    const cx = team === 0 ? fieldLength : 0;
-    for (let i = 0; i < 130; i++) {
+    const cx = team === 0 ? fieldLength - 40 : 40;
+    const palette = [TEAMS[team].kit, TEAMS[team].trim, '#ffd452', '#ffffff', '#7cff9b'];
+    for (let i = 0; i < 150; i++) {
       this.confetti.push({
-        x: cx + (Math.random() - 0.5) * fieldLength * 0.75,
-        y: (Math.random() - 0.5) * (fieldWidth + 300),
-        z: 180 + Math.random() * 140,
-        vz: -40 - Math.random() * 40,
+        x: cx + (Math.random() - 0.5) * fieldLength * 0.78,
+        y: (Math.random() - 0.15) * (fieldWidth + 220),
+        z: 150 + Math.random() * 160,
+        vz: -42 - Math.random() * 48,
         sway: Math.random() * Math.PI * 2,
-        swayRate: 2 + Math.random() * 3,
+        swayRate: 2.4 + Math.random() * 3.4,
         rot: Math.random() * Math.PI,
-        color: ['#26e2ff', '#ffd166', '#ff3d5a', '#eaffff', '#7cff9b'][i % 5],
-        size: 4 + Math.random() * 4,
+        color: palette[i % palette.length],
+        size: 4.5 + Math.random() * 4.5,
         age: 0,
-        life: 2.6 + Math.random(),
+        life: 2.7 + Math.random() * 0.9,
       });
     }
     this.shake = 1;
   }
 
-  /** A jolt for the camera: post hits, big saves, goals. */
-  jolt(amount = 0.5) {
+  jolt(amount = 0.45) {
     this.shake = Math.max(this.shake, amount);
   }
 
   update(dt, ball) {
     for (const p of this.list) {
       p.age += dt;
-      p.x += p.vx * dt; p.y += p.vy * dt;
-      p.z += p.vz * dt; p.vz -= 900 * dt;
-      if (p.z < 0) { p.z = 0; p.vz *= -0.3; }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vz -= 920 * dt;
+      if (p.z < 0) {
+        p.z = 0;
+        p.vz *= -0.28;
+        p.vx *= 0.7;
+        p.vy *= 0.7;
+      }
     }
     this.list = this.list.filter((p) => p.age < p.life);
+
+    for (const r of this.rings) r.age += dt;
+    this.rings = this.rings.filter((r) => r.age < r.life);
 
     for (const c of this.confetti) {
       c.age += dt;
       c.z += c.vz * dt;
       c.sway += c.swayRate * dt;
-      c.x += Math.sin(c.sway) * 22 * dt;
-      c.rot += 4 * dt;
+      c.x += Math.sin(c.sway) * 26 * dt;
+      c.rot += 4.5 * dt;
     }
-    this.confetti = this.confetti.filter((c) => c.age < c.life && c.z > -10);
+    this.confetti = this.confetti.filter((c) => c.age < c.life && c.z > -12);
 
-    this.shake = Math.max(0, this.shake - this.shakeDecay * dt * this.shake);
+    this.shake = Math.max(0, this.shake - this.shakeDecay * dt);
 
-    // Ball trail while it moves fast and a big kick is in flight.
-    if ((this.trailTimer ?? 0) > 0) {
-      this.trailTimer -= dt;
+    // Subtle sparkle embers off thunderbolt shots.
+    if (this.trailTimer > 0) {
+      this.trailTimer = Math.max(0, this.trailTimer - dt);
       const speed = Math.hypot(ball.vx, ball.vy);
-      if (speed > 380) {
+      if (!ball.owner && speed > 520 && Math.random() < 0.65) {
         this.list.push({
-          x: ball.x, y: ball.y, z: ball.z,
-          vx: 0, vy: 0, vz: 0,
-          life: 0.34, age: 0,
-          color: 'rgba(255,255,255,0.55)',
-          size: BALL.radius * 0.8,
-          trail: true,
+          x: ball.x + (Math.random() - 0.5) * 6,
+          y: ball.y + (Math.random() - 0.5) * 6,
+          z: ball.z,
+          vx: (Math.random() - 0.5) * 40,
+          vy: (Math.random() - 0.5) * 40,
+          vz: 15 + Math.random() * 35,
+          life: 0.24,
+          age: 0,
+          color: ball.shotFlame ? '#ffd452' : '#9cf5ff',
+          size: 2.6,
         });
       }
     }
