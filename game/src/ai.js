@@ -4,17 +4,24 @@
 import { FIELD, FORMATION, PLAYER, BALL, KICKS, TEAMS } from './config.js';
 import { moveToward, kickBall, ballControllable } from './physics.js';
 
-/** Dynamic formation anchor for a team & slot, shifting smoothly with ball position. */
-export function formationSpot(teamId, slot, ballX, timeSec = 0) {
+/** Dynamic formation anchor for a team & slot, shifting with ball position AND active team tactic! */
+export function formationSpot(teamId, slot, ballX, timeSec = 0, tactic = null) {
   const t = FORMATION[slot];
   const gx = teamId === 0 ? t.gx : 1 - t.gx;
   let x = gx * FIELD.length;
   if (slot > 0) {
     const lean = ((ballX / FIELD.length) - 0.5) * (teamId === 0 ? 1 : -1);
     x += lean * (0.28 + t.gx * 0.48) * FIELD.length;
+    if (teamId === 0 && tactic) {
+      x += tactic.lineShift;
+    }
+  }
+  let baseGy = t.gy;
+  if (teamId === 0 && tactic && (slot === 2 || slot === 3)) {
+    baseGy = 0.5 + (t.gy - 0.5) * tactic.wingSpread;
   }
   const sway = slot === 0 ? 0 : Math.sin(timeSec * 1.2 + slot * 1.9 + teamId) * 14;
-  const y = Math.max(48, Math.min(FIELD.width - 48, t.gy * FIELD.width + sway));
+  const y = Math.max(44, Math.min(FIELD.width - 44, baseGy * FIELD.width + sway));
   return { x: Math.max(24, Math.min(FIELD.length - 24, x)), y };
 }
 
@@ -137,6 +144,7 @@ export function updateKeeper(keeper, game, dt) {
         if (keeper.team === 0) game.userPlayer = target;
       }
       game.match.stats.passes[keeper.team] += 1;
+      game.match.recordPlayerStat(keeper, 'passes', 1);
       game.audio.kick(0.6);
     }
     return;
@@ -158,6 +166,7 @@ export function updateKeeper(keeper, game, dt) {
       if (Math.hypot(ball.x - keeper.x, ball.y - keeper.y) < 23 && ball.z < 50) {
         const shotSpd = Math.hypot(ball.vx, ball.vy);
         game.match.stats.saves[keeper.team] += 1;
+        game.match.recordPlayerStat(keeper, 'saves', 1);
         if (shotSpd > 740) {
           const away = keeper.team === 0 ? 1 : -1;
           const deflectY = (keeper.y >= centerY ? 1 : -1) * (180 + Math.random() * 120);
@@ -166,6 +175,7 @@ export function updateKeeper(keeper, game, dt) {
           game.particles.shockwave(keeper.x, keeper.y, TEAMS[keeper.team].gkKit);
           game.particles.grass(keeper.x, keeper.y, 7);
           game.match.announce(`GREAT SAVE · ${keeper.name}!`, TEAMS[keeper.team].gkKit, 1.5);
+          game.match.setCommentary(`${game.match.matchMinuteText()} — FINGERTIP SAVE! ${keeper.name} leaps across goal to parry a fierce strike!`, TEAMS[keeper.team].gkKit);
           game.match.emit('keeperCatch');
         } else {
           ball.owner = keeper;
@@ -220,10 +230,10 @@ export function updateOutfielder(p, game, dt) {
     return;
   }
 
-  // Designated team ball-presser chases loose ball or presses opponent carrier.
+  // Designated team ball-presser (plus 2nd gegenpresser when Attacking tactic is active!).
   const diff = game.difficulty;
   const spdScale = team === 1 ? (diff?.speedScale ?? 1) : 1;
-  if (game.chasers[team] === p) {
+  if (game.chasers[team] === p || (team === 0 && game.extraChaser === p)) {
     const dest = ball.landing || { x: ball.x + ball.vx * 0.16, y: ball.y + ball.vy * 0.16 };
     const dMe = Math.hypot(dest.x - p.x, dest.y - p.y);
     const sprint = dMe > 95 && p.stamina > 18;
@@ -242,13 +252,14 @@ export function updateOutfielder(p, game, dt) {
     return;
   }
 
-  // Tactical positioning: dynamic support runs in possession, compact block out of possession.
-  const spot = formationSpot(team, p.slot, ball.x, game.renderer.t);
+  // Tactical positioning: dynamic support runs scaled by active team tactic!
+  const tac = team === 0 ? game.tactic : null;
+  const spot = formationSpot(team, p.slot, ball.x, game.renderer.t, tac);
   let tx = spot.x, ty = spot.y;
 
   if (ball.owner && ball.owner.team === team) {
-    // Attacking support: wing mids push into open channels, striker attacks the box shoulder!
-    const push = p.slot === 4 ? 95 : p.slot >= 2 ? 75 : 30;
+    const pushMul = tac ? tac.attackPush : 1.0;
+    const push = (p.slot === 4 ? 95 : p.slot >= 2 ? 75 : 30) * pushMul;
     tx = Math.max(45, Math.min(FIELD.length - 45, spot.x + attackDir * push));
     // Keep healthy width so the ball carrier always has a triangle of passing options.
     if (p.slot === 2) ty = Math.min(FIELD.width * 0.30, spot.y);
@@ -312,6 +323,9 @@ function aiOnBall(p, game, dt) {
     );
     game.match.stats.shots[team] += 1;
     game.match.stats.onTarget[team] += 1;
+    game.match.addShotXg(team, p.x, p.y, true);
+    game.match.recordPlayerStat(p, 'shots', 1);
+    game.match.setCommentary(`${game.match.matchMinuteText()} — DANGER! #${p.num} ${p.name} fires a low strike toward the corner!`, TEAMS[team].kit);
     game.match.emit('shot', { team });
     game.audio.kick(power);
     game.particles.shockwave(p.x, p.y, TEAMS[team].kit);
@@ -335,6 +349,7 @@ function aiOnBall(p, game, dt) {
       );
       ball.intendedReceiver = found.player;
       game.match.stats.passes[team] += 1;
+      game.match.recordPlayerStat(p, 'passes', 1);
       game.audio.kick(0.4);
       return;
     }
@@ -358,28 +373,29 @@ function startAiSlideTackle(tackler, ball, game) {
   game.particles.grass(tackler.x, tackler.y, 5);
 }
 
-/** Pick one active AI ball-presser per team. On team 0, only assist-press if user is far away. */
+/** Pick active AI ball-presser per team; enables 2nd high-press hunter on Attacking tactic! */
 export function assignChasers(game) {
   const bx = game.ball.x, by = game.ball.y;
+  game.extraChaser = null;
   for (const team of [0, 1]) {
     if (team === 0) {
-      // If user's team has the ball, or user is already pressing within 180 units, don't pull another teammate out of shape!
       if (game.ball.owner && game.ball.owner.team === 0) {
         game.chasers[0] = null;
         continue;
       }
-      if (game.userPlayer && Math.hypot(game.userPlayer.x - bx, game.userPlayer.y - by) < 190) {
+      const userClose = game.userPlayer && Math.hypot(game.userPlayer.x - bx, game.userPlayer.y - by) < 190;
+      if (userClose && !game.tactic?.extraPresser) {
         game.chasers[0] = null;
         continue;
       }
     }
-    let best = null, bd = Infinity;
-    for (const p of game.players) {
-      if (p.team !== team || p.isKeeper) continue;
-      if (p === game.userPlayer) continue;
-      const d = (p.x - bx) ** 2 + (p.y - by) ** 2;
-      if (d < bd) { bd = d; best = p; }
+    const candidates = game.players
+      .filter((p) => p.team === team && !p.isKeeper && p !== game.userPlayer)
+      .sort((a, b) => ((a.x - bx) ** 2 + (a.y - by) ** 2) - ((b.x - bx) ** 2 + (b.y - by) ** 2));
+
+    game.chasers[team] = candidates[0] ?? null;
+    if (team === 0 && game.tactic?.extraPresser && candidates[1] && (!game.ball.owner || game.ball.owner.team === 1)) {
+      game.extraChaser = candidates[1];
     }
-    game.chasers[team] = best;
   }
 }

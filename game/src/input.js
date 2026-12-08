@@ -39,8 +39,9 @@ export class Input {
       shotPower: null,
       shotTimer: 0,
     };
-    this.uiClick = null;              // { x, y } screen pixel click for menu buttons
+    this.uiClick = null;              // { x, y } screen pixel click for menu/HUD buttons
     this.menuKey = null;              // 'left' | 'right' | '1' | '2' | '3' | '4'
+    this.tacticKey = null;            // 0 | 1 | 2 when pressing 1, 2, 3 during live match
 
     window.addEventListener('keydown', (e) => this.onKey(e, true));
     window.addEventListener('keyup', (e) => this.onKey(e, false));
@@ -71,7 +72,10 @@ export class Input {
       if (k === 'enter' || k === ' ') {
         this.buffers.start = 0.2;
       }
-      if (k === '1' || k === '2' || k === '3' || k === '4') this.menuKey = k;
+      if (k === '1' || k === '2' || k === '3' || k === '4') {
+        this.menuKey = k;
+        if (k !== '4') this.tacticKey = Number(k) - 1;
+      }
       if (k === 'arrowleft' || k === 'a') this.menuKey = 'left';
       if (k === 'arrowright' || k === 'd') this.menuKey = 'right';
       if (SWITCH_KEYS.has(k)) {
@@ -141,6 +145,12 @@ export class Input {
     const k = this.menuKey;
     this.menuKey = null;
     return k;
+  }
+
+  takeTacticKey() {
+    const t = this.tacticKey;
+    this.tacticKey = null;
+    return t;
   }
 
   onMouseUp(e) {
